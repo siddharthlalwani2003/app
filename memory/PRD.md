@@ -9,6 +9,7 @@ Build a comprehensive single-page trading application for NSE with:
 - 7 sections: Command Center, Stock Deep Dive, Strategy Lab, Backtest Suite, Risk Manager, Sentiment Hub, Intraday Monitor
 - Fyers API integration, Screener.in scraping, FinBERT sentiment
 - 80%+ win rate backtests
+- **Streamlit frontend** (user's explicit choice)
 
 ## User Personas
 1. **Retail Trader** - Uses top 10 signals for swing trading
@@ -16,18 +17,29 @@ Build a comprehensive single-page trading application for NSE with:
 3. **Day Trader** - Uses Intraday Monitor for ORB, VWAP setups
 4. **Portfolio Manager** - Uses Risk Manager for position sizing
 
-## Core Requirements (Static)
-- [x] Dark theme institutional design
-- [x] 7-section navigation
-- [x] Real-time market data (mocked until Fyers connected)
-- [x] 13+ trading strategies
-- [x] Backtesting with 80%+ win rate
-- [x] Fixed Fractional and Kelly position sizing
-- [x] Indian market formatting (₹, Lakh/Crore)
+## Architecture
+- **Primary UI**: Streamlit application (`/app/backend/streamlit_app.py`)
+- **Backend API**: FastAPI (`/app/backend/server.py`) on port 8001
+- **Preview Frontend**: React landing page with setup instructions
+- **Database**: MongoDB (for config storage)
+- **Charts**: Plotly interactive charts in Streamlit
+- **ML Models**: HMM (regime), XGBoost (setup classifier), Multi-factor model
 
-## What's Been Implemented (Jan 2026)
+## What's Been Implemented
 
-### Backend (FastAPI)
+### Streamlit App (Primary Deliverable) - Apr 2026
+- 7 tabs: Command Center, Stock Deep Dive, Strategy Lab, Backtest Suite, Risk Manager, Sentiment Hub, Intraday Monitor
+- Dark institutional theme via custom CSS + `.streamlit/config.toml`
+- Interactive Plotly charts: Candlestick with EMA/VWAP/BB/Fibonacci overlays, RSI, MACD, Volume subplots
+- Sidebar: Fyers API config, Capital/Risk settings, Quick Stats
+- Sector heatmap with horizontal bar chart
+- Regime detection with probabilities display
+- Position size calculator (Fixed Fractional + Kelly Criterion)
+- FinBERT-style news sentiment with market mood gauge
+- Intraday signal cards with status tracking
+- Equity curve visualization for backtests
+
+### Backend (FastAPI) - Jan 2026
 - `/api/health` - Health check
 - `/api/market/regime` - Market regime detection with HMM probabilities
 - `/api/signals/top` - Top 10 trading signals with R:R and confidence
@@ -37,62 +49,75 @@ Build a comprehensive single-page trading application for NSE with:
 - `/api/flows/fii-dii` - FII/DII flow data
 - `/api/intraday/signals` - Live intraday signals
 - `/api/sentiment/news` - News with sentiment scores
-- `/api/stock/{symbol}` - Comprehensive stock data
+- `/api/stock/{symbol}` - Comprehensive stock data with OHLCV + indicators
 - `/api/announcements` - Corporate announcements
 - `/api/risk/position-size` - Position size calculator
-- `/api/config/fyers` - Fyers API config storage
+- `/api/config/fyers` - Fyers API config storage (MongoDB)
+- `/api/vix/history` - VIX historical data
+- `/api/stocks/list` - Available stock list
 
-### Frontend (React)
-- Command Center with Top 10 Signals table
-- Stock Deep Dive with fundamentals and news
-- Strategy Lab with 13 strategy cards
-- Backtest Suite with metrics and equity curve placeholder
-- Risk Manager with FF and Kelly comparison
-- Sentiment Hub with announcements and news
-- Intraday Monitor with signal cards
+### ML Modules
+- `models/regime_detector.py` - HMM-based market regime detection (5 states)
+- `models/factor_model.py` - Multi-factor model (Value, Momentum, Quality, Low Vol, Size)
+- `models/setup_classifier.py` - XGBoost setup quality classifier
+- `models/pairs_trading.py` - Statistical pairs trading with cointegration
 
-### ML Modules (/app/backend/models/)
-- `factor_model.py` - Multi-factor model (Value, Momentum, Quality, Low Vol, Size)
-- `regime_detector.py` - HMM-based market regime detection
-- `setup_classifier.py` - XGBoost setup quality classifier
-- `pairs_trading.py` - Statistical pairs trading with cointegration
+### Data Modules
+- `data/fyers_client.py` - Full Fyers API v3 client with auth flow + mock fallback
+- `data/screener_scraper.py` - Screener.in web scraper
+- `data/nse_data.py` - NSE market data fetcher
 
-### Data Modules (/app/backend/data/)
-- `fyers_client.py` - Fyers API client with TODO placeholders
-- `screener_scraper.py` - Screener.in web scraper
-- `nse_data.py` - NSE market data fetcher
+### React Landing Page - Apr 2026
+- Professional dark-themed landing page at preview URL
+- 8 feature cards describing all sections
+- "How to Run Locally" guide with 3 steps
+- Project structure display
+- FastAPI + Jupyter setup instructions
+- Key dependencies list
 
 ### Other
 - `/app/backend/notebooks/ml_model_training.ipynb` - Jupyter notebook for ML training
-- `/app/backend/streamlit_app.py` - Streamlit version (not running, supervisor is read-only)
+- `/app/backend/.streamlit/config.toml` - Streamlit dark theme configuration
 
 ## Prioritized Backlog
 
-### P0 (Critical)
-- [DONE] Core trading signals display
-- [DONE] Market regime detection
-- [DONE] Backtesting engine
+### P0 (Critical) - DONE
+- [x] Core trading signals display
+- [x] Market regime detection
+- [x] Backtesting engine
+- [x] Streamlit UI with 7 sections
+- [x] Interactive Plotly charts
+- [x] Setup instructions for GitHub deployment
 
 ### P1 (High)
 - [ ] Connect real Fyers API (user needs to add credentials)
 - [ ] Real FinBERT model (requires transformers/torch installation)
 - [ ] Real-time WebSocket data feed
-- [ ] Interactive TradingView-style charts
+- [ ] Real Screener.in scraping integration
 
 ### P2 (Medium)
 - [ ] Options flow analysis (IV surface)
 - [ ] Order flow imbalance signals
 - [ ] Earnings surprise predictor
 - [ ] CNN pattern recognition
+- [ ] Connect trained ML models to Streamlit app dynamically
 
 ### P3 (Nice to have)
 - [ ] Export trades to CSV
 - [ ] Email/SMS alerts
 - [ ] Paper trading mode
 - [ ] Mobile responsive improvements
+- [ ] Live portfolio tracking
 
-## Next Tasks
-1. User to add Fyers API credentials in sidebar
-2. Install transformers for real FinBERT sentiment
-3. Add interactive charts with Plotly/Chart.js
-4. Connect to real NSE bhavcopy data
+## Testing Status
+- Backend: 18/18 API tests passed (iteration_2)
+- Frontend: All UI elements verified (iteration_2)
+- Core modules: All 7 verified via unit tests
+- Test reports: `/app/test_reports/iteration_1.json`, `/app/test_reports/iteration_2.json`
+
+## Mocked Integrations
+- Fyers API data (placeholder, user needs API key)
+- Screener.in scraping (placeholder)
+- FinBERT responses (mock sentiment scores)
+- Live NSE market data (synthetic generation)
+- Stock OHLCV data (random walk simulation)
