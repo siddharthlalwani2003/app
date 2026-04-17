@@ -1,6 +1,6 @@
 """
 Fyers API Client for NSE Market Data
-TODO: User needs to add their Fyers API credentials
+Full implementation with authentication flow
 """
 
 import pandas as pd
@@ -8,56 +8,150 @@ import numpy as np
 from datetime import datetime, timedelta
 from typing import Optional, Dict, List, Any
 import logging
+import hashlib
+import requests
+import json
 
 logger = logging.getLogger(__name__)
 
 
 class FyersClient:
     """
-    Fyers API Client for fetching NSE market data
+    Fyers API v3 Client for fetching NSE market data
     
-    TODO: Add your Fyers credentials in the Streamlit sidebar:
-    - App ID (Client ID)
-    - Secret Key
-    - Redirect URL
+    Usage:
+    1. Get your App ID and Secret from https://myapi.fyers.in/dashboard
+    2. Create an app with redirect URL
+    3. Use this client to authenticate and fetch data
     """
+    
+    BASE_URL = "https://api-t1.fyers.in/api/v3"
+    AUTH_URL = "https://api-t1.fyers.in/api/v3/generate-authcode"
+    TOKEN_URL = "https://api-t1.fyers.in/api/v3/validate-authcode"
     
     def __init__(self, app_id: str = "", secret_key: str = "", redirect_url: str = ""):
         self.app_id = app_id
         self.secret_key = secret_key
-        self.redirect_url = redirect_url
+        self.redirect_url = redirect_url or "https://trade.fyers.in/api-login/redirect-uri/abc123"
         self.access_token = None
-        self.fyers = None
         self.connected = False
+        self.session = requests.Session()
         
-    def connect(self) -> bool:
+    def get_auth_url(self) -> str:
         """
-        Initialize Fyers API connection
+        Generate the authorization URL for user login
         
-        Returns True if connected, False otherwise
+        Returns:
+            URL string for user to authenticate
         """
-        if not self.app_id or not self.secret_key:
-            logger.warning("Fyers credentials not provided. Using mock data.")
-            return False
+        if not self.app_id:
+            return ""
+        
+        auth_url = (
+            f"https://api-t1.fyers.in/api/v3/generate-authcode?"
+            f"client_id={self.app_id}&"
+            f"redirect_uri={self.redirect_url}&"
+            f"response_type=code&"
+            f"state=sample_state"
+        )
+        return auth_url
+    
+    def generate_token(self, auth_code: str) -> bool:
+        """
+        Generate access token from auth code
+        
+        Args:
+            auth_code: Authorization code from redirect URL
             
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self.app_id or not self.secret_key or not auth_code:
+            logger.error("Missing credentials or auth code")
+            return False
+        
         try:
-            # TODO: Uncomment when fyers-apiv3 is installed
-            # from fyers_apiv3 import fyersModel
-            # 
-            # self.fyers = fyersModel.FyersModel(
-            #     client_id=self.app_id,
-            #     token=self.access_token,
-            #     log_path=""
-            # )
-            # self.connected = True
-            # return True
+            # Create hash for token generation
+            app_id_hash = hashlib.sha256(
+                f"{self.app_id}:{self.secret_key}".encode()
+            ).hexdigest()
             
-            logger.info("Fyers API connection simulated (mock mode)")
+            payload = {
+                "grant_type": "authorization_code",
+                "appIdHash": app_id_hash,
+                "code": auth_code
+            }
+            
+            response = self.session.post(self.TOKEN_URL, json=payload)
+            data = response.json()
+            
+            if data.get('s') == 'ok' and data.get('access_token'):
+                self.access_token = data['access_token']
+                self.connected = True
+                logger.info("Successfully connected to Fyers API")
+                return True
+            else:
+                logger.error(f"Token generation failed: {data.get('message', 'Unknown error')}")
+                return False
+                
+        except Exception as e:
+            logger.error(f"Token generation error: {e}")
             return False
+    
+    def connect(self, access_token: str = None) -> bool:
+        """
+        Connect with existing access token
+        
+        Args:
+            access_token: Pre-generated access token
+            
+        Returns:
+            True if connected, False otherwise
+        """
+        if access_token:
+            self.access_token = access_token
+            
+        if not self.access_token:
+            logger.warning("No access token provided")
+            return False
+        
+        # Verify token by making a profile request
+        try:
+            headers = {"Authorization": f"{self.app_id}:{self.access_token}"}
+            response = self.session.get(f"{self.BASE_URL}/profile", headers=headers)
+            data = response.json()
+            
+            if data.get('s') == 'ok':
+                self.connected = True
+                logger.info(f"Connected as: {data.get('data', {}).get('name', 'Unknown')}")
+                return True
+            else:
+                logger.error(f"Connection failed: {data.get('message')}")
+                return False
+                
+        except Exception as e:
+            logger.error(f"Connection error: {e}")
+            return False
+    
+    def _make_request(self, endpoint: str, method: str = "GET", data: dict = None) -> dict:
+        """Make authenticated API request"""
+        if not self.connected:
+            return self._get_mock_response(endpoint)
+        
+        try:
+            headers = {"Authorization": f"{self.app_id}:{self.access_token}"}
+            url = f"{self.BASE_URL}/{endpoint}"
+            
+            if method == "GET":
+                response = self.session.get(url, headers=headers, params=data)
+            else:
+                response = self.session.post(url, headers=headers, json=data)
+            
+            return response.json()
             
         except Exception as e:
-            logger.error(f"Failed to connect to Fyers: {e}")
-            return False
+            logger.error(f"API request error: {e}")
+            return self._get_mock_response(endpoint)
     
     def get_quotes(self, symbols: List[str]) -> Dict[str, Dict]:
         """
@@ -71,17 +165,36 @@ class FyersClient:
         """
         if not self.connected:
             return self._get_mock_quotes(symbols)
-            
+        
         try:
             # Format symbols for Fyers API
-            formatted_symbols = [f"NSE:{sym}-EQ" for sym in symbols]
+            formatted_symbols = ",".join([f"NSE:{sym}-EQ" for sym in symbols])
             
-            # TODO: Implement actual API call
-            # data = {"symbols": ",".join(formatted_symbols)}
-            # response = self.fyers.quotes(data)
+            response = self._make_request("quotes", data={"symbols": formatted_symbols})
             
-            return self._get_mock_quotes(symbols)
-            
+            if response.get('s') == 'ok':
+                quotes = {}
+                for item in response.get('d', []):
+                    symbol = item['n'].split(':')[1].replace('-EQ', '')
+                    quotes[symbol] = {
+                        'symbol': symbol,
+                        'ltp': item['v']['lp'],
+                        'open': item['v']['open_price'],
+                        'high': item['v']['high_price'],
+                        'low': item['v']['low_price'],
+                        'close': item['v']['prev_close_price'],
+                        'prev_close': item['v']['prev_close_price'],
+                        'change': item['v']['ch'],
+                        'change_pct': item['v']['chp'],
+                        'volume': item['v']['volume'],
+                        'bid': item['v'].get('bid', item['v']['lp']),
+                        'ask': item['v'].get('ask', item['v']['lp']),
+                        'timestamp': datetime.now().isoformat()
+                    }
+                return quotes
+            else:
+                return self._get_mock_quotes(symbols)
+                
         except Exception as e:
             logger.error(f"Error fetching quotes: {e}")
             return self._get_mock_quotes(symbols)
@@ -111,25 +224,32 @@ class FyersClient:
             to_date = datetime.now()
         if from_date is None:
             from_date = to_date - timedelta(days=days)
-            
+        
         if not self.connected:
             return self._get_mock_historical(symbol, from_date, to_date, resolution)
-            
+        
         try:
-            # TODO: Implement actual API call
-            # formatted_symbol = f"NSE:{symbol}-EQ"
-            # data = {
-            #     "symbol": formatted_symbol,
-            #     "resolution": resolution,
-            #     "date_format": "1",
-            #     "range_from": from_date.strftime("%Y-%m-%d"),
-            #     "range_to": to_date.strftime("%Y-%m-%d"),
-            #     "cont_flag": "1"
-            # }
-            # response = self.fyers.history(data)
+            formatted_symbol = f"NSE:{symbol}-EQ"
             
-            return self._get_mock_historical(symbol, from_date, to_date, resolution)
+            data = {
+                "symbol": formatted_symbol,
+                "resolution": resolution,
+                "date_format": "1",
+                "range_from": str(int(from_date.timestamp())),
+                "range_to": str(int(to_date.timestamp())),
+                "cont_flag": "1"
+            }
             
+            response = self._make_request("history", data=data)
+            
+            if response.get('s') == 'ok':
+                candles = response.get('candles', [])
+                df = pd.DataFrame(candles, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+                df['timestamp'] = pd.to_datetime(df['timestamp'], unit='s')
+                return df
+            else:
+                return self._get_mock_historical(symbol, from_date, to_date, resolution)
+                
         except Exception as e:
             logger.error(f"Error fetching historical data: {e}")
             return self._get_mock_historical(symbol, from_date, to_date, resolution)
@@ -147,11 +267,35 @@ class FyersClient:
         """
         if not self.connected:
             return self._get_mock_option_chain(symbol)
-            
+        
         try:
-            # TODO: Implement actual API call
-            return self._get_mock_option_chain(symbol)
+            data = {
+                "symbol": f"NSE:{symbol}-EQ",
+                "strikecount": 20,
+                "timestamp": ""
+            }
             
+            response = self._make_request("optionchain", data=data)
+            
+            if response.get('s') == 'ok':
+                options_data = []
+                for item in response.get('data', {}).get('optionsChain', []):
+                    options_data.append({
+                        'symbol': item.get('symbol'),
+                        'strike': item.get('strikePrice'),
+                        'type': 'CE' if 'CE' in item.get('symbol', '') else 'PE',
+                        'ltp': item.get('ltp'),
+                        'iv': item.get('iv'),
+                        'oi': item.get('openInterest'),
+                        'oi_change': item.get('changeinOpenInterest'),
+                        'volume': item.get('volume'),
+                        'bid': item.get('bidPrice'),
+                        'ask': item.get('askPrice'),
+                    })
+                return pd.DataFrame(options_data)
+            else:
+                return self._get_mock_option_chain(symbol)
+                
         except Exception as e:
             logger.error(f"Error fetching option chain: {e}")
             return self._get_mock_option_chain(symbol)
@@ -168,20 +312,66 @@ class FyersClient:
         """
         if not self.connected:
             return self._get_mock_market_depth(symbol)
-            
+        
         try:
-            # TODO: Implement actual API call
-            return self._get_mock_market_depth(symbol)
+            formatted_symbol = f"NSE:{symbol}-EQ"
+            response = self._make_request("depth", data={"symbol": formatted_symbol})
             
+            if response.get('s') == 'ok':
+                data = response.get('d', {}).get(formatted_symbol, {})
+                return {
+                    'symbol': symbol,
+                    'ltp': data.get('ltp'),
+                    'bids': data.get('bids', []),
+                    'asks': data.get('asks', []),
+                    'total_bid_qty': data.get('totalbuyqty'),
+                    'total_ask_qty': data.get('totalsellqty'),
+                    'timestamp': datetime.now().isoformat()
+                }
+            else:
+                return self._get_mock_market_depth(symbol)
+                
         except Exception as e:
             logger.error(f"Error fetching market depth: {e}")
             return self._get_mock_market_depth(symbol)
     
+    def get_positions(self) -> List[Dict]:
+        """Get current positions"""
+        if not self.connected:
+            return []
+        
+        try:
+            response = self._make_request("positions")
+            if response.get('s') == 'ok':
+                return response.get('netPositions', [])
+            return []
+        except Exception as e:
+            logger.error(f"Error fetching positions: {e}")
+            return []
+    
+    def get_holdings(self) -> List[Dict]:
+        """Get current holdings"""
+        if not self.connected:
+            return []
+        
+        try:
+            response = self._make_request("holdings")
+            if response.get('s') == 'ok':
+                return response.get('holdings', [])
+            return []
+        except Exception as e:
+            logger.error(f"Error fetching holdings: {e}")
+            return []
+    
     # ==================== MOCK DATA GENERATORS ====================
+    
+    def _get_mock_response(self, endpoint: str) -> dict:
+        """Return mock response for endpoint"""
+        return {'s': 'error', 'message': 'Not connected to Fyers API'}
     
     def _get_mock_quotes(self, symbols: List[str]) -> Dict[str, Dict]:
         """Generate mock quotes for testing"""
-        np.random.seed(42)
+        np.random.seed(int(datetime.now().timestamp()) % 10000)
         
         base_prices = {
             'RELIANCE': 2850, 'TCS': 4100, 'HDFCBANK': 1680, 'INFY': 1890,
@@ -229,7 +419,6 @@ class FyersClient:
         }
         base_price = base_prices.get(symbol, 1000)
         
-        # Determine frequency based on resolution
         freq_map = {
             '1': 'T', '5': '5T', '15': '15T', '30': '30T', '60': 'H',
             'D': 'D', 'W': 'W', 'M': 'M'
@@ -242,12 +431,10 @@ class FyersClient:
         if n == 0:
             return pd.DataFrame()
         
-        # Generate realistic price movements
         np.random.seed(hash(symbol) % 2**32)
-        returns = np.random.randn(n) * 0.02 + 0.0003  # Slight upward drift
+        returns = np.random.randn(n) * 0.02 + 0.0003
         prices = base_price * np.exp(np.cumsum(returns))
         
-        # Generate OHLCV
         volatility = 0.015
         data = {
             'timestamp': dates,
@@ -266,12 +453,9 @@ class FyersClient:
     
     def _get_mock_option_chain(self, symbol: str) -> pd.DataFrame:
         """Generate mock option chain data"""
-        
-        # Get current price
         quotes = self._get_mock_quotes([symbol])
         spot = quotes.get(symbol, {}).get('ltp', 20000)
         
-        # Generate strikes around spot
         strike_gap = 50 if spot < 5000 else (100 if spot < 20000 else 500)
         atm_strike = round(spot / strike_gap) * strike_gap
         strikes = [atm_strike + i * strike_gap for i in range(-10, 11)]
@@ -334,3 +518,26 @@ class FyersClient:
             'total_ask_qty': sum(a['quantity'] for a in asks),
             'timestamp': datetime.now().isoformat()
         }
+
+
+# Utility function to store/retrieve Fyers config
+def save_fyers_config(app_id: str, secret_key: str, access_token: str = "", redirect_url: str = ""):
+    """Save Fyers config to file"""
+    config = {
+        'app_id': app_id,
+        'secret_key': secret_key,
+        'access_token': access_token,
+        'redirect_url': redirect_url,
+        'updated_at': datetime.now().isoformat()
+    }
+    with open('/app/backend/fyers_config.json', 'w') as f:
+        json.dump(config, f)
+
+
+def load_fyers_config() -> dict:
+    """Load Fyers config from file"""
+    try:
+        with open('/app/backend/fyers_config.json', 'r') as f:
+            return json.load(f)
+    except:
+        return {}

@@ -251,7 +251,7 @@ def generate_backtest_results(capital: float, strategy: str) -> Dict:
     }
 
 def generate_stock_data(symbol: str) -> Dict:
-    """Generate comprehensive stock data"""
+    """Generate comprehensive stock data with technical indicators"""
     np.random.seed(hash(symbol) % 2**32)
     
     base_prices = {
@@ -267,47 +267,126 @@ def generate_stock_data(symbol: str) -> Dict:
     
     ohlcv = []
     for i, (date, close) in enumerate(zip(dates, prices)):
+        open_price = close * (1 + np.random.randn() * 0.005)
+        high = max(open_price, close) * (1 + abs(np.random.randn()) * 0.01)
+        low = min(open_price, close) * (1 - abs(np.random.randn()) * 0.01)
         ohlcv.append({
-            'date': date.isoformat(),
-            'open': round(close * (1 + np.random.randn() * 0.005), 2),
-            'high': round(close * (1 + abs(np.random.randn()) * 0.01), 2),
-            'low': round(close * (1 - abs(np.random.randn()) * 0.01), 2),
+            'date': date.strftime('%Y-%m-%d'),
+            'open': round(open_price, 2),
+            'high': round(high, 2),
+            'low': round(low, 2),
             'close': round(close, 2),
             'volume': int(np.random.uniform(5e6, 15e6))
         })
     
-    # Technical indicators
-    rsi = 50 + 30 * np.sin(np.linspace(0, 4*np.pi, 100)) + np.random.randn(100) * 5
-    rsi = np.clip(rsi, 0, 100).tolist()
+    # Calculate EMAs
+    close_series = pd.Series([c['close'] for c in ohlcv])
+    ema20 = close_series.ewm(span=20).mean().tolist()
+    ema50 = close_series.ewm(span=50).mean().tolist()
+    ema200 = close_series.ewm(span=200, min_periods=1).mean().tolist()
     
-    macd = np.cumsum(np.random.randn(100) * 2).tolist()
-    signal = pd.Series(macd).ewm(span=9).mean().tolist()
+    # Calculate RSI
+    delta = close_series.diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+    rs = gain / loss
+    rsi = (100 - (100 / (1 + rs))).fillna(50).tolist()
+    
+    # Calculate MACD
+    ema12 = close_series.ewm(span=12).mean()
+    ema26 = close_series.ewm(span=26).mean()
+    macd_line = (ema12 - ema26).tolist()
+    signal_line = pd.Series(macd_line).ewm(span=9).mean().tolist()
+    macd_hist = [(m - s) for m, s in zip(macd_line, signal_line)]
+    
+    # Calculate Bollinger Bands
+    sma20 = close_series.rolling(window=20).mean()
+    std20 = close_series.rolling(window=20).std()
+    bb_upper = (sma20 + 2 * std20).bfill().tolist()
+    bb_lower = (sma20 - 2 * std20).bfill().tolist()
+    bb_middle = sma20.bfill().tolist()
+    
+    # VWAP calculation (simplified)
+    volumes = [c['volume'] for c in ohlcv]
+    typical_prices = [(c['high'] + c['low'] + c['close']) / 3 for c in ohlcv]
+    cumulative_tp_vol = np.cumsum([tp * v for tp, v in zip(typical_prices, volumes)])
+    cumulative_vol = np.cumsum(volumes)
+    vwap = [round(tpv / v, 2) if v > 0 else 0 for tpv, v in zip(cumulative_tp_vol, cumulative_vol)]
     
     # Delivery data
     delivery_pct = (45 + np.random.randn(30) * 10).clip(25, 80).tolist()
     
+    # OI data (for F&O stocks)
+    oi_data = []
+    current_oi = int(np.random.uniform(30e5, 60e5))
+    for i in range(30):
+        change = int(np.random.uniform(-5e5, 8e5))
+        current_oi = max(10e5, current_oi + change)
+        oi_data.append({
+            'date': (datetime.now() - timedelta(days=29-i)).strftime('%Y-%m-%d'),
+            'oi': int(current_oi),
+            'oi_change': change,
+            'oi_change_pct': round(change / current_oi * 100, 2)
+        })
+    
+    # Support/Resistance levels (Fibonacci)
+    high_52w = max([c['high'] for c in ohlcv])
+    low_52w = min([c['low'] for c in ohlcv])
+    diff = high_52w - low_52w
+    fib_levels = {
+        '0.0': round(low_52w, 2),
+        '0.236': round(low_52w + 0.236 * diff, 2),
+        '0.382': round(low_52w + 0.382 * diff, 2),
+        '0.5': round(low_52w + 0.5 * diff, 2),
+        '0.618': round(low_52w + 0.618 * diff, 2),
+        '0.786': round(low_52w + 0.786 * diff, 2),
+        '1.0': round(high_52w, 2)
+    }
+    
     # News sentiment
     news = [
-        {'headline': f'{symbol} reports strong Q3 results', 'sentiment': 0.75, 'source': 'ET'},
-        {'headline': f'Analysts upgrade {symbol} target price', 'sentiment': 0.6, 'source': 'Mint'},
-        {'headline': f'{symbol} expansion plans on track', 'sentiment': 0.5, 'source': 'BS'}
+        {'headline': f'{symbol} reports strong Q3 results', 'sentiment': 0.75, 'source': 'ET', 'time': '2h ago'},
+        {'headline': f'Analysts upgrade {symbol} target price', 'sentiment': 0.6, 'source': 'Mint', 'time': '5h ago'},
+        {'headline': f'{symbol} expansion plans on track', 'sentiment': 0.5, 'source': 'BS', 'time': '1d ago'}
     ]
+    
+    current_price = round(prices[-1], 2)
     
     return {
         'symbol': symbol,
-        'current_price': round(prices[-1], 2),
+        'current_price': current_price,
+        'change': round(prices[-1] - prices[-2], 2),
         'change_pct': round((prices[-1] - prices[-2]) / prices[-2] * 100, 2),
+        'high_52w': round(high_52w, 2),
+        'low_52w': round(low_52w, 2),
         'ohlcv': ohlcv,
-        'rsi': rsi,
-        'macd': macd,
-        'macd_signal': signal,
+        'indicators': {
+            'ema20': ema20,
+            'ema50': ema50,
+            'ema200': ema200,
+            'rsi': rsi,
+            'macd': macd_line,
+            'macd_signal': signal_line,
+            'macd_hist': macd_hist,
+            'bb_upper': bb_upper,
+            'bb_middle': bb_middle,
+            'bb_lower': bb_lower,
+            'vwap': vwap
+        },
+        'fib_levels': fib_levels,
         'delivery_pct': delivery_pct,
+        'oi_data': oi_data,
         'news': news,
         'fundamentals': {
             'pe_ratio': round(np.random.uniform(15, 40), 2),
             'pb_ratio': round(np.random.uniform(2, 8), 2),
             'roe': round(np.random.uniform(12, 28), 2),
-            'market_cap': f"₹{np.random.uniform(1, 15):.1f} L Cr"
+            'roce': round(np.random.uniform(10, 25), 2),
+            'debt_equity': round(np.random.uniform(0, 1), 2),
+            'dividend_yield': round(np.random.uniform(0, 3), 2),
+            'market_cap': f"₹{np.random.uniform(1, 15):.1f} L Cr",
+            'book_value': round(current_price / np.random.uniform(2, 8), 2),
+            'eps': round(current_price / np.random.uniform(15, 40), 2)
         }
     }
 
